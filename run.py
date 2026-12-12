@@ -18,8 +18,26 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+REQUEST_TIMEOUT = 20
+
+
+def get_config():
+    """Scarica la configurazione (utenti, orari, calendario) dall'API."""
+    response = requests.get(url_api, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.json()
+
+
 def job(bot, time):
-    print(time)
+    # Un errore qui (rete, JSON, Telegram) non deve fermare lo scheduler
+    try:
+        send_reminders(bot, time)
+    except Exception:
+        logger.exception("Invio promemoria delle %s fallito", time)
+
+
+def send_reminders(bot, time):
+    logger.info("Controllo promemoria delle %s", time)
     addDayDebug=0
     # get present day and add one day
     EndDate = date.today() + timedelta(days=2 + addDayDebug)
@@ -28,11 +46,7 @@ def job(bot, time):
 
     if EndDate.weekday() != 0 and not EndDateHoly in it_holidays:
         
-        # Eseguo la richiesta GET al link fornito
-        response = requests.get(url_api)
-
-        # Estraggo il JSON dalla risposta
-        json_data_array = response.json()
+        json_data_array = get_config()
 
         # create the message to be sent on Telegram
         for json_data in json_data_array:
@@ -45,8 +59,7 @@ def job(bot, time):
             if time == json_data['time']:
                 bot.send_message(chat_id=json_data['telegramid'], text=message,parse_mode="MarkdownV2")
 
-                # print actualy date
-                print(str(date.today()))
+                logger.info("Promemoria inviato a %s", json_data['name'])
             
 
 
@@ -55,24 +68,13 @@ def main():
     print("--- Starting Differenziata ---")
     # Setup bot
     updater = Updater(TOKEN, use_context=True)
-    dispatcher = updater.dispatcher
+
     
 
-    # Eseguire la richiesta GET per ottenere l'orario
-    response = requests.get(url_api)
-    json_data_array = response.json()
+    # Orari di invio letti una volta all'avvio (senza duplicati)
+    json_data_array = get_config()
+    orari = sorted({json_data['time'] for json_data in json_data_array})
 
-    # Eseguire la richiesta GET per ottenere l'orario
-    response = requests.get(url_api)
-    # Estraggo il JSON dalla risposta
-    json_data_array = response.json()
-
-    orari = []
-    # create the message to be sent on Telegram
-    for json_data in json_data_array:
-        orari.append(json_data['time'])
-    
-    
     for orario in orari:
         schedule.every().day.at(orario).do(job, updater.bot, orario)
 
